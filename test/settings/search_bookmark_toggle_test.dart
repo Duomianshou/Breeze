@@ -8,6 +8,7 @@ import 'package:zephyr/provider/search_subscription_provider.dart';
 import 'package:zephyr/page/more/widgets/settings.dart';
 import 'package:zephyr/page/setting/global/appearance_setting_page.dart';
 import 'package:zephyr/page/setting/global/content_network_setting_page.dart';
+import 'package:zephyr/ui/ui.dart';
 
 import '../support/global_setting_test_helper.dart';
 
@@ -52,17 +53,20 @@ void main() {
 
     await pumpMore(tester, store);
     expect(find.text(t.searchBookmark.title), findsOneWidget);
+    expect(find.byType(CalmDivider), findsNWidgets(5));
 
     setShowSearchBookmark(store, false);
     // BlocListener 收到流事件后 setState，第二帧才反映到树。
     await tester.pump();
     await tester.pump();
     expect(find.text(t.searchBookmark.title), findsNothing);
+    expect(find.byType(CalmDivider), findsNWidgets(4));
 
     setShowSearchBookmark(store, true);
     await tester.pump();
     await tester.pump();
     expect(find.text(t.searchBookmark.title), findsOneWidget);
+    expect(find.byType(CalmDivider), findsNWidgets(5));
   });
 
   testWidgets('外观设置页开关可切换 showSearchBookmark', (tester) async {

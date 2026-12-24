@@ -25,74 +25,74 @@ class SettingsWidget extends StatelessWidget {
           t.more.common,
           icon: Icons.widgets_outlined,
         ),
-        settingCardGroup([
-          settingActionTile(
-            icon: Icons.download_outlined,
-            title: t.more.downloadTasks,
-            onTap: () => context.pushRoute(DownloadTaskRoute()),
-          ),
-          settingActionTile(
-            icon: Icons.sync_outlined,
-            title: t.more.sync,
-            onTap: () => context.pushRoute(SyncSettingRoute()),
-          ),
-          // 追更与搜索订阅的红点合并计数：追更页里两者同屏，入口只挂一个徽标。
-          // 搜索订阅关闭后只统计追更，避免停检后仍挂着旧红点。
-          Consumer(
-            builder: (context, ref, _) {
-              final showSearchSubscription = ref.watch(
-                globalSettingNotifierProvider.select(
-                  (state) => state.showSearchSubscription,
-                ),
-              );
-              final followUpdateCount = ref.watch(
-                comicFollowNotifierProvider.select(
-                  (state) => state.updateCount,
-                ),
-              );
-              Widget buildTile(int updateCount) {
-                return _ChevronTile(
-                  icon: Icons.notifications_active_outlined,
-                  title: t.more.comicFollow,
-                  badge: updateCount > 0 ? _NewBadge(count: updateCount) : null,
-                  onTap: () => context.pushRoute(ComicFollowRoute()),
-                );
-              }
+        Consumer(
+          builder: (context, ref, _) {
+            final showSearchBookmark = ref.watch(
+              globalSettingNotifierProvider.select(
+                (state) => state.showSearchBookmark,
+              ),
+            );
+            return settingCardGroup([
+              settingActionTile(
+                icon: Icons.download_outlined,
+                title: t.more.downloadTasks,
+                onTap: () => context.pushRoute(DownloadTaskRoute()),
+              ),
+              settingActionTile(
+                icon: Icons.sync_outlined,
+                title: t.more.sync,
+                onTap: () => context.pushRoute(SyncSettingRoute()),
+              ),
+              // 追更与搜索订阅的红点合并计数：追更页里两者同屏，入口只挂一个徽标。
+              // 搜索订阅关闭后只统计追更，避免停检后仍挂着旧红点。
+              Consumer(
+                builder: (context, ref, _) {
+                  final showSearchSubscription = ref.watch(
+                    globalSettingNotifierProvider.select(
+                      (state) => state.showSearchSubscription,
+                    ),
+                  );
+                  final followUpdateCount = ref.watch(
+                    comicFollowNotifierProvider.select(
+                      (state) => state.updateCount,
+                    ),
+                  );
+                  Widget buildTile(int updateCount) {
+                    return _ChevronTile(
+                      icon: Icons.notifications_active_outlined,
+                      title: t.more.comicFollow,
+                      badge: updateCount > 0
+                          ? _NewBadge(count: updateCount)
+                          : null,
+                      onTap: () => context.pushRoute(ComicFollowRoute()),
+                    );
+                  }
 
-              if (!showSearchSubscription) {
-                return buildTile(followUpdateCount);
-              }
-              final subscriptionUpdateCount = ref.watch(
-                searchSubscriptionNotifierProvider.select(
-                  (state) => state.updateCount,
+                  if (!showSearchSubscription) {
+                    return buildTile(followUpdateCount);
+                  }
+                  final subscriptionUpdateCount = ref.watch(
+                    searchSubscriptionNotifierProvider.select(
+                      (state) => state.updateCount,
+                    ),
+                  );
+                  return buildTile(followUpdateCount + subscriptionUpdateCount);
+                },
+              ),
+              if (showSearchBookmark)
+                settingActionTile(
+                  icon: Icons.bookmark_outline,
+                  title: t.searchBookmark.title,
+                  onTap: () => context.pushRoute(const SearchBookmarkRoute()),
                 ),
-              );
-              return buildTile(followUpdateCount + subscriptionUpdateCount);
-            },
-          ),
-          Consumer(
-            builder: (context, ref, _) {
-              final showSearchBookmark = ref.watch(
-                globalSettingNotifierProvider.select(
-                  (state) => state.showSearchBookmark,
-                ),
-              );
-              if (!showSearchBookmark) {
-                return const SizedBox.shrink();
-              }
-              return settingActionTile(
-                icon: Icons.bookmark_outline,
-                title: t.searchBookmark.title,
-                onTap: () => context.pushRoute(const SearchBookmarkRoute()),
-              );
-            },
-          ),
-          settingActionTile(
-            icon: Icons.settings_outlined,
-            title: t.settings.globalTitle,
-            onTap: () => context.pushRoute(GlobalSettingRoute()),
-          ),
-        ]),
+              settingActionTile(
+                icon: Icons.settings_outlined,
+                title: t.settings.globalTitle,
+                onTap: () => context.pushRoute(GlobalSettingRoute()),
+              ),
+            ]);
+          },
+        ),
         settingSectionTitle(context, t.more.others, icon: Icons.more_horiz),
         settingCardGroup([
           // 检测到可用更新时在「更新日志」条目挂 NEW 徽标；只做提示，不额外发通知。
