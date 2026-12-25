@@ -9,7 +9,6 @@ import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/util/storage/path_util.dart';
 import 'package:zephyr/page/comic_info/json/normal/normal_comic_all_info.dart';
-import 'package:zephyr/widgets/toast.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 
@@ -273,6 +272,8 @@ Future<bool> toggleCloudComicFavorite({
   String legacyAllowCollectedReason = '',
   String? collectionTargetId,
   String? collectionTargetName,
+  List<String> preferredFolderNames = const <String>[],
+  bool autoMatchOnly = false,
 }) async {
   final result = await executeCloudFavoriteWorkflow(
     context: context,
@@ -290,6 +291,8 @@ Future<bool> toggleCloudComicFavorite({
     legacyAllowCollectedReason: legacyAllowCollectedReason,
     collectionTargetId: collectionTargetId,
     collectionTargetName: collectionTargetName,
+    preferredFolderNames: preferredFolderNames,
+    autoMatchOnly: autoMatchOnly,
   );
   if (result.status != FavoriteWorkflowStatus.completed) {
     throw FavoriteWorkflowIncompleteException(result);
@@ -312,6 +315,8 @@ Future<FavoriteWorkflowExecutionResult> executeCloudFavoriteWorkflow({
   String legacyAllowCollectedReason = '',
   String? collectionTargetId,
   String? collectionTargetName,
+  List<String> preferredFolderNames = const <String>[],
+  bool autoMatchOnly = false,
 }) async {
   final resolvedPluginId = (pluginId?.trim().isNotEmpty ?? false)
       ? pluginId!.trim()
@@ -325,6 +330,8 @@ Future<FavoriteWorkflowExecutionResult> executeCloudFavoriteWorkflow({
       currentStatus: currentStatus,
       collectionTargetId: collectionTargetId,
       collectionTargetName: collectionTargetName,
+      preferredFolderNames: preferredFolderNames,
+      autoMatchOnly: autoMatchOnly,
     );
   } catch (error) {
     if (!_isMissingFavoriteWorkflowFunction(error)) {
@@ -341,6 +348,8 @@ Future<FavoriteWorkflowExecutionResult> executeCloudFavoriteWorkflow({
       comicId: comicId,
       action: action,
       currentStatus: currentStatus,
+      preferredFolderNames: preferredFolderNames,
+      autoMatchOnly: autoMatchOnly,
     );
   }
 }
@@ -353,6 +362,8 @@ Future<FavoriteWorkflowExecutionResult> _runFavoriteWorkflow({
   required bool currentStatus,
   String? collectionTargetId,
   String? collectionTargetName,
+  List<String> preferredFolderNames = const <String>[],
+  bool autoMatchOnly = false,
 }) async {
   final target = <String, dynamic>{};
   if (collectionTargetId?.trim().isNotEmpty ?? false) {
@@ -404,7 +415,23 @@ Future<FavoriteWorkflowExecutionResult> _runFavoriteWorkflow({
             ),
           );
         }
-        final userInput = await _showFavoriteWorkflowInput(context, input);
+        final autoMatched = _matchPreferredWorkflowSelectInput(
+          input,
+          preferredFolderNames,
+        );
+        final Map<String, dynamic>? userInput;
+        if (autoMatched != null) {
+          userInput = autoMatched;
+        } else if (autoMatchOnly) {
+          throw const FavoriteWorkflowIncompleteException(
+            FavoriteWorkflowExecutionResult(
+              status: FavoriteWorkflowStatus.cancelled,
+              message: '未匹配到对应云端文件夹',
+            ),
+          );
+        } else {
+          userInput = await _showFavoriteWorkflowInput(context, input);
+        }
         response = await callUnifiedComicPlugin(
           pluginId: pluginId,
           fnPath: 'continueFavoriteAction',
@@ -420,6 +447,70 @@ Future<FavoriteWorkflowExecutionResult> _runFavoriteWorkflow({
   }
 
   throw StateError('收藏工作流超过最大交互步骤');
+}
+
+String _normalizeCloudFolderName(String raw) {
+  return raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s\-_·/\\|()\[\]【】（）]+'), '');
+}
+
+Map<String, dynamic>? _matchPreferredWorkflowSelectInput(
+  FavoriteWorkflowInput input,
+  List<String> preferredFolderNames,
+) {
+  if (input.type != 'select' ||
+      input.options.isEmpty ||
+      preferredFolderNames.isEmpty) {
+    return null;
+  }
+  final normalizedPrefs = preferredFolderNames
+      .map(_normalizeCloudFolderName)
+      .where((name) => name.isNotEmpty)
+      .toList();
+  if (normalizedPrefs.isEmpty) {
+    return null;
+  }
+
+  final matchedIds = <String>[];
+  for (final pref in normalizedPrefs) {
+    FavoriteWorkflowOption? best;
+    // 1. 精确名称匹配优先
+    for (final option in input.options) {
+      if (_normalizeCloudFolderName(option.label) == pref) {
+        best = option;
+        break;
+      }
+    }
+    // 2. 包含/相近匹配兜底（优先名称长度最接近的）
+    if (best == null) {
+      var bestScore = 1 << 30;
+      for (final option in input.options) {
+        final optNorm = _normalizeCloudFolderName(option.label);
+        if (optNorm.isEmpty) continue;
+        if (optNorm.contains(pref) || pref.contains(optNorm)) {
+          final diff = (optNorm.length - pref.length).abs();
+          if (diff < bestScore) {
+            bestScore = diff;
+            best = option;
+          }
+        }
+      }
+    }
+    if (best != null && !matchedIds.contains(best.id)) {
+      matchedIds.add(best.id);
+      if (!input.isMultiple) break;
+    }
+  }
+
+  if (matchedIds.isEmpty) {
+    return null;
+  }
+  return {
+    if (input.key?.isNotEmpty ?? false) 'key': input.key,
+    'value': input.isMultiple ? matchedIds : matchedIds.first,
+  };
 }
 
 FavoriteWorkflowExecutionResult _toExecutionResult(
@@ -439,6 +530,8 @@ Future<FavoriteWorkflowExecutionResult> _runLegacyFavoriteWorkflow({
   required String comicId,
   required FavoriteWorkflowAction action,
   required bool currentStatus,
+  List<String> preferredFolderNames = const <String>[],
+  bool autoMatchOnly = false,
 }) async {
   final result = await callUnifiedComicPlugin(
     pluginId: pluginId,
@@ -473,7 +566,41 @@ Future<FavoriteWorkflowExecutionResult> _runLegacyFavoriteWorkflow({
     );
   }
 
-  final selectedFolder = await _showFolderSelectionDialog(context, folders);
+  _FavoriteFolder? matchedFolder;
+  if (preferredFolderNames.isNotEmpty) {
+    final normalizedPrefs = preferredFolderNames
+        .map(_normalizeCloudFolderName)
+        .where((name) => name.isNotEmpty)
+        .toList();
+    for (final pref in normalizedPrefs) {
+      for (final folder in folders) {
+        if (_normalizeCloudFolderName(folder.name) == pref) {
+          matchedFolder = folder;
+          break;
+        }
+      }
+      if (matchedFolder != null) break;
+      var bestScore = 1 << 30;
+      for (final folder in folders) {
+        final optNorm = _normalizeCloudFolderName(folder.name);
+        if (optNorm.isEmpty) continue;
+        if (optNorm.contains(pref) || pref.contains(optNorm)) {
+          final diff = (optNorm.length - pref.length).abs();
+          if (diff < bestScore) {
+            bestScore = diff;
+            matchedFolder = folder;
+          }
+        }
+      }
+      if (matchedFolder != null) break;
+    }
+  }
+
+  final selectedFolder =
+      matchedFolder ??
+      (autoMatchOnly
+          ? null
+          : await _showFolderSelectionDialog(context, folders));
   if (selectedFolder == null || !context.mounted) {
     return FavoriteWorkflowExecutionResult(
       status: FavoriteWorkflowStatus.completed,
@@ -487,7 +614,6 @@ Future<FavoriteWorkflowExecutionResult> _runLegacyFavoriteWorkflow({
     comicId: comicId,
     folder: selectedFolder,
   );
-  showSuccessToast(t.comicInfo.addedToFolder(name: selectedFolder.name));
   return FavoriteWorkflowExecutionResult(
     status: FavoriteWorkflowStatus.completed,
     favorited: favorited,
