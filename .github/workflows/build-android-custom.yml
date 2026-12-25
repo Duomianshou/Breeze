@@ -1,0 +1,222 @@
+name: Build Custom Android APK (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'lib/**'
+      - 'rust/**'
+      - '.github/workflows/build-android-custom.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: false
+          large-packages: false
+          docker-images: true
+          preinstalled-runtimes: true
+          swap-storage: false
+
+      - name: Recreate Android SDK dir
+        run: |
+          sudo mkdir -p /usr/local/lib/android/sdk
+          sudo chown -R $USER:$USER /usr/local/lib/android
+
+      - name: Install native build deps (LLVM/Clang)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev libclang-dev clang
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Platform 37 & Build Tools
+        run: yes | sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Dart SDK
+        uses: dart-lang/setup-dart@v1
+
+      - name: Set up Flutter (FVM)
+        run: |
+          dart pub global activate fvm
+          echo "$HOME/.pub-cache/bin" >> $GITHUB_PATH
+          export PATH="$PATH:$HOME/.pub-cache/bin"
+          fvm install && fvm use --force
+          echo "$GITHUB_WORKSPACE/.fvm/flutter_sdk/bin" >> $GITHUB_PATH
+
+      - name: Install Rust (arm64 Android target only)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust
+
+      - name: Read NDK version
+        id: ndk-config
+        run: |
+          NDK_VER=$(grep "ndkVersion" android/app/build.gradle.kts | awk -F'"' '{print $2}')
+          echo "ndk_version=$NDK_VER" >> $GITHUB_OUTPUT
+
+      - name: Cache Android NDK
+        uses: actions/cache@v5
+        with:
+          path: /usr/local/lib/android/sdk/ndk/${{ steps.ndk-config.outputs.ndk_version }}
+          key: ${{ runner.os }}-android-ndk-${{ steps.ndk-config.outputs.ndk_version }}
+
+      - name: Install Android NDK & CMake
+        run: |
+          yes | sdkmanager "ndk;${{ steps.ndk-config.outputs.ndk_version }}"
+          yes | sdkmanager "cmake;3.22.1"
+
+      - name: Configure NDK environment
+        run: |
+          NDK_VER=${{ steps.ndk-config.outputs.ndk_version }}
+          ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+          NDK_PATH="$ANDROID_HOME/ndk/$NDK_VER"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> $GITHUB_ENV
+          echo "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Accept Android licenses
+        run: yes | fvm flutter doctor --android-licenses || true
+
+      - name: Prepare signing keystore (consistent personal release key)
+        env:
+          CUSTOM_KEYSTORE_BASE64: ${{ secrets.CUSTOM_KEYSTORE_BASE64 }}
+        run: |
+          rm -f android/key.properties
+          if [ -n "$CUSTOM_KEYSTORE_BASE64" ]; then
+            echo "$CUSTOM_KEYSTORE_BASE64" | base64 -d > android/app/custom-release.jks
+          elif [ ! -f android/app/custom-release.jks ]; then
+            printf '%s' '
+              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
+            ' | tr -d ' \n\r' | base64 -d > android/app/custom-release.jks
+          fi
+          printf 'storePassword=breeze_custom_pass\nkeyPassword=breeze_custom_pass\nkeyAlias=breeze_custom\nstoreFile=custom-release.jks\n' > android/key.properties
+
+      - name: Fetch Flutter dependencies
+        run: fvm flutter pub get
+
+      - name: Run Dart static analysis on modified files
+        run: |
+          fvm dart analyze \
+            lib/plugin/bridge/dart_tools_bridge.dart \
+            lib/page/comic_info/models/collect_comic.dart \
+            lib/page/comic_info/widgets/comic_operation.dart
+
+      - name: Cache Android waifu2x CLI deps
+        uses: actions/cache@v5
+        with:
+          path: third_party/android_ncnn_deps
+          key: ${{ runner.os }}-android-waifu2x-deps-${{ hashFiles('script/android/prepare_android_waifu2x_deps.py', 'script/android/build_ncnn_static_android.py', 'script/android/build_waifu2x_cli_android.py', 'android/app/src/main/cpp/waifu2x_cli/CMakeLists.txt') }}
+
+      - name: Cache ncnn source
+        uses: actions/cache@v5
+        with:
+          path: third_party/ncnn-src
+          key: ${{ runner.os }}-android-ncnn-src-${{ hashFiles('script/android/build_ncnn_static_android.py') }}
+
+      - name: Cache RealSR-NCNN-Android source
+        uses: actions/cache@v5
+        with:
+          path: third_party/RealSR-NCNN-Android
+          key: ${{ runner.os }}-android-realsr-src-${{ hashFiles('script/android/build_waifu2x_cli_android.py') }}
+
+      - name: Build Android waifu2x CLI
+        run: |
+          python3 script/android/prepare_android_waifu2x_deps.py
+          python3 script/android/build_ncnn_static_android.py
+          python3 script/android/build_waifu2x_cli_android.py
+
+      - name: Build Android arm64 Release APK
+        run: |
+          NDK_TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG_INC=$(ls -d "$NDK_TOOLCHAIN/lib/clang/"*/include | head -n 1)
+          export BINDGEN_EXTRA_CLANG_ARGS="-isystem$CLANG_INC -isystem$NDK_TOOLCHAIN/sysroot/usr/include --sysroot=$NDK_TOOLCHAIN/sysroot"
+          export LIBCLANG_PATH="$NDK_TOOLCHAIN/lib"
+          fvm flutter build apk --release \
+            --target-platform=android-arm64 \
+            --split-debug-info=build/symbols \
+            --dart-define=sentry_dsn=
+
+      - name: Upload Android arm64 APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: breeze-custom-android-arm64
+          path: build/app/outputs/flutter-apk/*.apk
