@@ -102,16 +102,39 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
     );
   }
 
-  /// 本地收藏成功后自动触发一次云收藏：仅开关开启、本地刚成功、云端未收藏时执行。
-  /// 云端是否已收藏以页面初始快照 [isCloudCollected] 为准；执行失败只提示不抛错，
-  /// 不影响本地收藏结果。插件不支持云收藏时静默跳过。
-  Future<void> _autoCloudCollectIfEnabled() async {
+  /// 本地收藏成功后自动触发一次云收藏（支持按本地文件夹名称自动匹配云端收藏夹）。
+  /// 若插件支持云端文件夹但未匹配到同名/相近文件夹，则弹窗由用户手动选择；
+  /// 插件不支持云端文件夹时直接静默普通云收藏；不支持云收藏时静默跳过。
+  Future<void> _autoCloudCollectIfEnabled({
+    List<String> preferredFolderNames = const <String>[],
+  }) async {
     if (!ref
         .read(globalSettingNotifierProvider)
         .autoCloudCollectOnLocalFavorite) {
       return;
     }
-    if (isCloudCollected) return;
+    if (isCloudCollected) {
+      // 已云收藏且用户在本地切换了归属文件夹：尝试静默同步移动到同名云端文件夹。
+      if (preferredFolderNames.isEmpty) return;
+      try {
+        await executeCloudFavoriteWorkflow(
+          context: context,
+          from: widget.from,
+          comicId: comicInfoView.id,
+          action: FavoriteWorkflowAction.move,
+          currentStatus: true,
+          legacyAllowCollected: normalInfo.allowCollected,
+          legacyAllowCollectedReason: normalInfo.allowCollectedReason,
+          collectionTargetId: widget.collectionTargetId,
+          collectionTargetName: widget.collectionTargetName,
+          preferredFolderNames: preferredFolderNames,
+          autoMatchOnly: true,
+        );
+      } catch (error) {
+        logger.d('自动同步云端文件夹移动已跳过: $error');
+      }
+      return;
+    }
     try {
       final next = await toggleCloudComicFavorite(
         context: context,
@@ -122,23 +145,16 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
         legacyAllowCollectedReason: normalInfo.allowCollectedReason,
         collectionTargetId: widget.collectionTargetId,
         collectionTargetName: widget.collectionTargetName,
+        preferredFolderNames: preferredFolderNames,
       );
       if (!mounted) return;
       setState(() {
         isCloudCollected = next;
       });
-      if (next) {
-        showSuccessToast(t.comicInfo.cloudCollectSuccess);
-      }
     } on FavoriteWorkflowUnsupportedException catch (error) {
       logger.e(error);
     } on FavoriteWorkflowIncompleteException catch (error) {
       logger.e(error);
-      if (mounted) {
-        showInfoToast(
-          error.result.message ?? t.comicInfo.cloudCollectIncomplete,
-        );
-      }
     } catch (error) {
       logger.e(error);
       if (!mounted) return;
@@ -268,15 +284,12 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
   }
 
   Future<void> _toggleLocalFavorite() async {
+    // 未收藏时单点直接弹出文件夹选择器；已收藏时单点免二次确认直接取消收藏。
+    if (!isCollected) {
+      await _chooseLocalFavoriteFolders();
+      return;
+    }
     try {
-      // 取消收藏需要确认，因为会删除所有文件夹中的记录
-      if (isCollected) {
-        final confirmed = await _showUncollectConfirmDialog();
-        if (!confirmed) {
-          return;
-        }
-      }
-
       final next = await toggleLocalComicFavorite(
         from: widget.from,
         normalInfo: normalInfo,
@@ -290,10 +303,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
       if (next) {
         await _autoFollowIfEnabled();
         await _autoCloudCollectIfEnabled();
-        if (!mounted) return;
-        showSuccessToast(t.comicInfo.addedToCollection);
-      } else {
-        showSuccessToast(t.comicInfo.removedFromCollection);
       }
     } catch (error) {
       logger.e(error);
@@ -309,9 +318,8 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
     }
   }
 
-  /// 本地收藏长按：选择归属文件夹（支持多选，可原地新建）。
-  /// 未收藏时长按直接建收藏；已收藏时按所选重设链接。
-  /// 空选确认（仅剩根目录不勾时）视为取消收藏，需二次确认。
+  /// 选择归属文件夹（支持多选，可原地新建）。
+  /// 未收藏时直接建收藏；已收藏时按所选重设链接；空选确认直接取消收藏（无二次确认）。
   Future<void> _chooseLocalFavoriteFolders() async {
     try {
       final bookshelfSetting = ref
@@ -329,9 +337,7 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
       final picked = await showFolderTargetPicker(
         context,
         type: ComicFolderType.favorite,
-        initialSelectedPaths: localComicFavoritePickerSelection(
-          initialSelected,
-        ),
+        initialSelectedPaths: initialSelected,
         allowEmptyConfirm: true,
         sortAscending: favoriteSort == 'da',
         title: t.comicInfo.chooseLocalFavoriteFolders,
@@ -340,8 +346,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
 
       if (picked.isEmpty) {
         if (!isCollected) return;
-        final confirmed = await _showUncollectConfirmDialog();
-        if (!confirmed || !mounted) return;
         final next = await toggleLocalComicFavorite(
           from: widget.from,
           normalInfo: normalInfo,
@@ -350,7 +354,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
         setState(() {
           isCollected = next;
         });
-        showSuccessToast(t.comicInfo.removedFromCollection);
         return;
       }
 
@@ -370,12 +373,20 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
       setState(() {
         isCollected = next;
       });
+      final pickedFolderNames = picked
+          .where((path) => path.trim().isNotEmpty)
+          .map((path) => path.split('/').last.trim())
+          .where((name) => name.isNotEmpty)
+          .toList();
       if (wasNewFavorite) {
         await _autoFollowIfEnabled();
-        await _autoCloudCollectIfEnabled();
         if (!mounted) return;
       }
-      showSuccessToast(t.comicInfo.addedToCollection);
+      if (next) {
+        await _autoCloudCollectIfEnabled(
+          preferredFolderNames: pickedFolderNames,
+        );
+      }
     } catch (error) {
       logger.e(error);
       if (!mounted) return;
@@ -390,11 +401,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
 
   Future<void> _toggleCloudFavorite() async {
     try {
-      showInfoToast(
-        isCloudCollected
-            ? t.comicInfo.removingCloudCollection
-            : t.comicInfo.collectingToCloud,
-      );
       final next = await toggleCloudComicFavorite(
         context: context,
         from: widget.from,
@@ -414,11 +420,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
       if (next) {
         await _autoFollowIfEnabled();
       }
-      showSuccessToast(
-        next
-            ? t.comicInfo.cloudCollectSuccess
-            : t.comicInfo.cloudUncollectSuccess,
-      );
     } on FavoriteWorkflowUnsupportedException catch (error) {
       logger.e(error);
       if (mounted) {
@@ -444,36 +445,6 @@ class _ComicOperationWidgetState extends ConsumerState<ComicOperationWidget> {
         duration: const Duration(seconds: 5),
       );
     }
-  }
-
-  Future<bool> _showUncollectConfirmDialog() async {
-    final confirmed = await showCalmDialog<bool>(
-      context,
-      title: t.comicInfo.confirmUncollectTitle,
-      icon: Icons.star_border_rounded,
-      tone: CalmTone.warning,
-      bodyBuilder: (dialogContext) => Text(
-        t.comicInfo.confirmUncollectContent,
-        style: TextStyle(
-          fontSize: dialogContext.calmMetrics.body,
-          color: dialogContext.calm.text2,
-          height: 1.5,
-        ),
-      ),
-      actionsBuilder: (dialogContext) => [
-        CalmButton(
-          label: t.common.cancel,
-          variant: CalmButtonVariant.ghost,
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-        ),
-        CalmButton(
-          label: t.common.confirm,
-          variant: CalmButtonVariant.danger,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-        ),
-      ],
-    );
-    return confirmed == true;
   }
 
   Future<void> _toggleCloudLike() async {
