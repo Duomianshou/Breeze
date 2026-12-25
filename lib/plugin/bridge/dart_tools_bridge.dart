@@ -50,6 +50,11 @@ void registerDartTools() {
     final title = json['title'] as String?;
     final level = json['level'] as String? ?? 'info';
 
+    // 屏蔽插件自动签到成功提示（保留 error 等异常提示）
+    if (level != 'error' && message.contains('签到成功')) {
+      return '';
+    }
+
     final int? customSeconds = json['seconds'] as int?;
     final Duration duration = Duration(
       seconds: customSeconds ?? (level == 'error' ? 5 : 2),
