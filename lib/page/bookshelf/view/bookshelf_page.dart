@@ -14,6 +14,7 @@ import 'package:zephyr/page/bookshelf/bookshelf.dart';
 import 'package:zephyr/page/search/widget/search_input_dialog.dart';
 import 'package:zephyr/plugin/plugin_registry_service.dart';
 import 'package:zephyr/ui/ui.dart';
+import 'package:zephyr/ui/components/rail_filter_action.dart';
 import 'package:zephyr/util/async/debouncer.dart';
 import 'package:zephyr/widgets/toast.dart';
 
@@ -99,6 +100,9 @@ class _BookshelfPageContentState extends ConsumerState<_BookshelfPageContent>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      RailFilterRegistry.setSlot(2, null);
+    });
     _tabController
       ..removeListener(_handleTabControllerChanged)
       ..dispose();
@@ -225,6 +229,7 @@ class _BookshelfPageContentState extends ConsumerState<_BookshelfPageContent>
               searchState,
               hideFolders || hideFolderComics,
             );
+            _syncRailFilter(hasActiveFilter);
             return Stack(
               clipBehavior: Clip.none,
               children: [
@@ -493,6 +498,23 @@ class _BookshelfPageContentState extends ConsumerState<_BookshelfPageContent>
       for (var i = 0; i < _refreshSignals.length; i++) {
         _refreshSignals[i] = _refreshSignals[i] + 1;
       }
+    });
+  }
+
+  void _handleRailOpenFilter() {
+    if (!mounted) return;
+    unawaited(_openFilter());
+  }
+
+  void _syncRailFilter(bool hasActiveFilter) {
+    final action = RailFilterAction(
+      tooltip: t.bookshelf.filter,
+      selected: hasActiveFilter,
+      onPressed: _handleRailOpenFilter,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RailFilterRegistry.setSlot(2, action);
     });
   }
 
