@@ -16,6 +16,7 @@ import 'package:zephyr/page/plugin_home/view/plugin_home_tab_body.dart';
 import 'package:zephyr/page/plugin_home/view/plugin_selector_dialog.dart';
 import 'package:zephyr/page/search/cubit/search_cubit.dart';
 import 'package:zephyr/ui/ui.dart';
+import 'package:zephyr/ui/components/rail_filter_action.dart';
 import 'package:zephyr/widgets/error_view.dart';
 import 'package:zephyr/widgets/plugin_icon.dart';
 import 'package:zephyr/widgets/toast.dart';
@@ -32,11 +33,13 @@ class PluginHomeScaffold extends ConsumerStatefulWidget {
     required this.pageTitle,
     required this.selectorTitle,
     required this.createCubit,
+    this.railSlotIndex,
   });
 
   final String pageTitle;
   final String selectorTitle;
   final PluginHomeCubit Function() createCubit;
+  final int? railSlotIndex;
 
   @override
   ConsumerState<PluginHomeScaffold> createState() => _PluginHomeScaffoldState();
@@ -48,6 +51,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
 
   late final PluginHomeCubit _cubit;
   final Map<String, ComicListCubit> _sceneCubits = {};
+  ComicListCubit? _activeFilterCubit;
   TabController? _tabController;
   int _tabIndex = 0;
   bool _floatingPillVisible = true;
@@ -67,6 +71,13 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
 
   @override
   void dispose() {
+    final slotIndex = widget.railSlotIndex;
+    if (slotIndex != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        RailFilterRegistry.setSlot(slotIndex, null);
+      });
+    }
+    _activeFilterCubit = null;
     _tabController?.dispose();
     for (final notifier in _sceneCubits.values) {
       notifier.close();
@@ -396,6 +407,30 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
     );
   }
 
+  void _openActiveRailFilter() {
+    final cubit = _activeFilterCubit;
+    if (!mounted || cubit == null || !cubit.state.canOpenFilter) return;
+    openPluginHomeFilterDialog(context, cubit);
+  }
+
+  void _syncRailFilterSlot(ComicListCubit? sceneCubit) {
+    final slotIndex = widget.railSlotIndex;
+    if (slotIndex == null) return;
+    final canOpen = sceneCubit != null && sceneCubit.state.canOpenFilter;
+    _activeFilterCubit = canOpen ? sceneCubit : null;
+    final action = canOpen
+        ? RailFilterAction(
+            tooltip: t.comicList.filter,
+            selected: sceneCubit.state.hasActiveFilter,
+            onPressed: _openActiveRailFilter,
+          )
+        : null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RailFilterRegistry.setSlot(slotIndex, action);
+    });
+  }
+
   Widget _buildActions(PluginHomeState state, PluginHomeTab? tab, int index) {
     final sceneCubit = tab == null || tab.isPage
         ? null
@@ -403,6 +438,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
     return StreamBuilder<ComicListState>(
       stream: sceneCubit?.stream,
       builder: (context, _) {
+        _syncRailFilterSlot(sceneCubit);
         Widget? actions;
         if (sceneCubit != null && sceneCubit.state.canOpenFilter) {
           actions = Padding(
