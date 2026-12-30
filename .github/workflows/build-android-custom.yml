@@ -178,7 +178,13 @@ jobs:
           fvm dart analyze \
             lib/plugin/bridge/dart_tools_bridge.dart \
             lib/page/comic_info/models/collect_comic.dart \
-            lib/page/comic_info/widgets/comic_operation.dart
+            lib/page/comic_info/widgets/comic_operation.dart \
+            lib/ui/components/rail_filter_action.dart \
+            lib/ui/components/calm_navigation.dart \
+            lib/page/navigation_bar.dart \
+            lib/page/plugin_home/view/plugin_home_pages.dart \
+            lib/page/plugin_home/view/plugin_home_scaffold.dart \
+            lib/page/bookshelf/view/bookshelf_page.dart
 
       - name: Cache Android waifu2x CLI deps
         uses: actions/cache@v5
