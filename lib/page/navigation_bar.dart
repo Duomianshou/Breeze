@@ -19,6 +19,7 @@ import 'package:zephyr/service/lifecycle/ohos_background_task_service.dart';
 import 'package:zephyr/service/lifecycle/notification_service.dart';
 import 'package:zephyr/service/update/check_update.dart';
 import 'package:zephyr/ui/ui.dart';
+import 'package:zephyr/ui/components/rail_filter_action.dart';
 import 'package:zephyr/util/error/error_filter.dart';
 import 'package:zephyr/util/storage/manage_cache.dart';
 import 'package:zephyr/widgets/memory/memory_overlay_widget.dart';
@@ -203,7 +204,7 @@ class _NavigationBarState extends ConsumerState<NavigationBar> {
     );
   }
 
-  // 平板 / 桌面布局：CalmUI 轻盈侧边导航轨
+  // 平板 / 桌面布局：CalmUI 右侧轻盈侧边导航轨 + 底部右手顺手筛选/搜索快捷位
   Widget _buildTabletLayout({
     required List<Widget> pageList,
     required List<CalmNavItem> navItems,
@@ -218,36 +219,83 @@ class _NavigationBarState extends ConsumerState<NavigationBar> {
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeRight: true,
+              child: IndexedStack(index: selectedIndex, children: pageList),
+            ),
+          ),
           CalmNavRail(
             items: navItems,
             currentIndex: selectedIndex,
             fullHeight: true,
+            trailingSide: true,
             instant: eInkInstantRoutes,
             onChanged: (int index) {
               setState(() {
                 _selectedBaseIndex = visibleBaseIndexes[index];
               });
             },
-            footer: CalmIconButton(
-              icon: Icons.search_rounded,
-              tooltip: t.common.search,
-              size: m.isMobile ? 48 : null,
-              iconSize: m.isMobile ? 24 : null,
-              onPressed: () {
-                context.pushRoute(
-                  SearchRoute(
-                    searchState: SearchStates.initial(),
-                    aggregateMode: true,
-                  ),
+            footer: ValueListenableBuilder<Map<int, RailFilterAction>>(
+              valueListenable: RailFilterRegistry.slots,
+              builder: (context, slots, _) {
+                final filterAction = slots[_selectedBaseIndex];
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (filterAction != null) ...[
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          CalmIconButton(
+                            icon: Icons.tune_rounded,
+                            tooltip: filterAction.tooltip,
+                            selected: filterAction.selected,
+                            size: m.isMobile ? 48 : null,
+                            iconSize: m.isMobile ? 24 : null,
+                            onPressed: filterAction.onPressed,
+                          ),
+                          if (filterAction.selected)
+                            Positioned(
+                              right: 4,
+                              top: 4,
+                              child: IgnorePointer(
+                                child: Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: c.accent,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: c.surface,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    CalmIconButton(
+                      icon: Icons.search_rounded,
+                      tooltip: t.common.search,
+                      size: m.isMobile ? 48 : null,
+                      iconSize: m.isMobile ? 24 : null,
+                      onPressed: () {
+                        context.pushRoute(
+                          SearchRoute(
+                            searchState: SearchStates.initial(),
+                            aggregateMode: true,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 );
               },
-            ),
-          ),
-          Expanded(
-            child: MediaQuery.removePadding(
-              context: context,
-              removeLeft: true,
-              child: IndexedStack(index: selectedIndex, children: pageList),
             ),
           ),
         ],
