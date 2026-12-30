@@ -15,6 +15,7 @@ class PluginHomePage extends StatelessWidget {
     return PluginHomeScaffold(
       pageTitle: t.navigation.home,
       selectorTitle: t.navigation.home,
+      railSlotIndex: 0,
       createCubit: () => PluginHomeCubit(
         bundleFnPath: 'getPluginHomePagesBundle',
         capabilityFlag: 'haveHome',
@@ -36,6 +37,7 @@ class PluginCloudFavoritePage extends StatelessWidget {
     return PluginHomeScaffold(
       pageTitle: t.oldHome.cloudFavorite,
       selectorTitle: t.oldHome.cloudFavorite,
+      railSlotIndex: 1,
       createCubit: () => PluginHomeCubit(
         bundleFnPath: 'getPluginCloudFavoritePagesBundle',
         capabilityFlag: 'haveCloudFavorite',
