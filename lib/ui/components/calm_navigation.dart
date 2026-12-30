@@ -325,6 +325,7 @@ class CalmNavRail extends StatelessWidget {
     required this.currentIndex,
     required this.onChanged,
     this.fullHeight = false,
+    this.trailingSide = false,
     this.instant = false,
     this.footer,
     this.borderRadius,
@@ -334,8 +335,11 @@ class CalmNavRail extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onChanged;
 
-  /// 铺满可用高度（占满左侧一列），而不是内容自适应的浮空卡片。
+  /// 铺满可用高度（占满左侧或右侧一列），而不是内容自适应的浮空卡片。
   final bool fullHeight;
+
+  /// 是否靠屏幕右侧停靠（右侧边栏模式）。
+  final bool trailingSide;
   final bool instant;
 
   /// 固定在底部的内容（如搜索按钮）。
@@ -397,24 +401,32 @@ class CalmNavRail extends StatelessWidget {
       ],
     );
     return Container(
-      width: railWidth + safePadding.left,
+      width: railWidth + (trailingSide ? safePadding.right : safePadding.left),
       padding: EdgeInsets.fromLTRB(
-        6 + safePadding.left,
+        6 + (trailingSide ? 0 : safePadding.left),
         verticalPadding + safePadding.top,
-        6,
+        6 + (trailingSide ? safePadding.right : 0),
         verticalPadding + safePadding.bottom,
       ),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: radius,
         border: fullHeight && radius == null
-            ? Border(right: BorderSide(color: c.border))
+            ? Border(
+                left: trailingSide
+                    ? BorderSide(color: c.border)
+                    : BorderSide.none,
+                right: trailingSide
+                    ? BorderSide.none
+                    : BorderSide(color: c.border),
+              )
             : Border.all(color: c.border),
       ),
       child: fullHeight
           ? MediaQuery.removePadding(
               context: context,
-              removeLeft: true,
+              removeLeft: !trailingSide,
+              removeRight: trailingSide,
               removeTop: true,
               removeBottom: true,
               child: content,
